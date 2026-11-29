@@ -1,4 +1,10 @@
-import { MessageType, UiMessageType, MUSICKIT_TOKEN_URL } from "./shared";
+import {
+  DEFAULT_DEVELOPER_TOKEN,
+  isTokenExpired,
+  MessageType,
+  UiMessageType,
+  MUSICKIT_TOKEN_URL,
+} from "./shared";
 
 let musicKit: MusicKit.MusicKitInstance;
 
@@ -6,8 +12,16 @@ const sendMessage = (message: MessageType) => {
   application.postUiMessage(message);
 };
 
-const getDeveloperToken = () => {
+const getCustomDeveloperToken = () => {
   return localStorage.getItem("developerToken") || "";
+};
+
+// A token the user entered wins, unless it has expired: then the bundled one
+// is used, which also rescues installs that saved a token before there was a
+// default.
+const getDeveloperToken = () => {
+  const custom = getCustomDeveloperToken();
+  return custom && !isTokenExpired(custom) ? custom : DEFAULT_DEVELOPER_TOKEN;
 };
 
 const getAppName = () => {
@@ -434,7 +448,14 @@ const onUiMessage = async (message: UiMessageType) => {
       }
       break;
     case "set-keys":
-      localStorage.setItem("developerToken", message.developerToken);
+      // Storing nothing for the default lets a release with a new default
+      // reach this install.
+      const custom = message.developerToken.trim();
+      if (custom && custom !== DEFAULT_DEVELOPER_TOKEN) {
+        localStorage.setItem("developerToken", custom);
+      } else {
+        localStorage.removeItem("developerToken");
+      }
       localStorage.setItem("appName", message.appName);
       localStorage.setItem("appBuild", message.appBuild);
       await appleMusicPlayer.setupMusicKit();
@@ -460,6 +481,7 @@ const onUiMessage = async (message: UiMessageType) => {
         origin: origin,
         pluginId: pluginId,
         developerToken: developerToken,
+        customDeveloperToken: getCustomDeveloperToken(),
         appName: appName,
         appBuild: appBuild
       });
