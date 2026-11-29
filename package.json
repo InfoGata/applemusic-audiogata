@@ -1,6 +1,6 @@
 {
   "name": "applemusic-audiogata",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Apple Music plugin for AudioGata using MusicKit API",
   "author": "",
   "license": "MIT",

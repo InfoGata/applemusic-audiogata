@@ -97,11 +97,22 @@ function playlistToPlaylist(playlist: any): PlaylistInfo {
 class AppleMusicPlayer {
   public name = "applemusic";
 
+  // Settles once MusicKit is configured, or immediately when there is no
+  // developer token. Callers await it before touching musicKit.
+  public ready: Promise<void>;
+
   constructor() {
-    this.setupMusicKit();
+    this.ready = this.setupMusicKit();
   }
 
-  public async setupMusicKit() {
+  public setupMusicKit(): Promise<void> {
+    this.ready = this.configureMusicKit().catch((error) => {
+      console.error("MusicKit setup failed:", error);
+    });
+    return this.ready;
+  }
+
+  private async configureMusicKit() {
     if (!window.MusicKit) {
       await this.loadMusicKitScript();
     }
@@ -109,29 +120,23 @@ class AppleMusicPlayer {
     const developerToken = getDeveloperToken();
     if (!developerToken) return;
 
-    return new Promise<void>((resolve) => {
-      const initializeMusicKit = async() => {
+    // MusicKit dispatches "musickitloaded" while its script runs, before the
+    // script's load event, so by now it is ready and waiting for that event
+    // would hang forever.
+    musicKit = await window.MusicKit.configure({
+      developerToken: developerToken,
+      app: {
+        name: getAppName(),
+        build: getAppBuild(),
+      },
+    });
 
-        musicKit = await window.MusicKit.configure({
-          developerToken: developerToken,
-          app: {
-            name: getAppName(),
-            build: getAppBuild()
-          }
-        });
+    musicKit.addEventListener("playbackStateDidChange", (event: any) => {
+      this.handlePlaybackStateChange(event);
+    });
 
-        musicKit.addEventListener('playbackStateDidChange', (event: any) => {
-          this.handlePlaybackStateChange(event);
-        });
-
-        musicKit.addEventListener('playbackTimeDidChange', (event: any) => {
-          application.setTrackTime(event.currentPlaybackTime);
-        });
-        
-        resolve();
-      };
-
-      document.addEventListener('musickitloaded', initializeMusicKit, { once: true });
+    musicKit.addEventListener("playbackTimeDidChange", (event: any) => {
+      application.setTrackTime(event.currentPlaybackTime);
     });
   }
 
@@ -146,29 +151,26 @@ class AppleMusicPlayer {
   }
 
   private handlePlaybackStateChange(event: any) {
-    switch (event.state) {
-      case 'ended':
-        application.endTrack();
-        break;
-      case 'paused':
-        break;
-      case 'playing':
-        break;
+    // MusicKit v3 reports states as numbers (MusicKit.PlaybackStates), not
+    // strings.
+    if (event.state === window.MusicKit.PlaybackStates.ended) {
+      application.endTrack();
     }
   }
 
   public async play(song: PlayTrackRequest) {
+    await this.ready;
     if (!musicKit || !musicKit.isAuthorized) return;
 
     try {
       await musicKit.setQueue({
         song: song.apiId
       });
-      
+
       if (song.seekTime) {
         await musicKit.seekToTime(song.seekTime);
       }
-      
+
       await musicKit.play();
     } catch (error) {
       console.error('Error playing track:', error);
@@ -201,9 +203,7 @@ class AppleMusicPlayer {
 }
 
 async function searchAll(request: SearchRequest): Promise<SearchAllResult> {
-  if (!musicKit || !musicKit.isAuthorized) {
-    throw new Error('Not authorized');
-  }
+  await ensureAuthorized();
 
   const queryParameters = {
     term: request.query,
@@ -228,9 +228,7 @@ async function searchAll(request: SearchRequest): Promise<SearchAllResult> {
 }
 
 async function searchTracks(request: SearchRequest): Promise<SearchTrackResult> {
-  if (!musicKit || !musicKit.isAuthorized) {
-    throw new Error('Not authorized');
-  }
+  await ensureAuthorized();
 
   const queryParameters = {
     term: request.query,
@@ -255,9 +253,7 @@ async function searchTracks(request: SearchRequest): Promise<SearchTrackResult> 
 }
 
 async function searchAlbums(request: SearchRequest): Promise<SearchAlbumResult> {
-  if (!musicKit || !musicKit.isAuthorized) {
-    throw new Error('Not authorized');
-  }
+  await ensureAuthorized();
 
   const queryParameters = {
     term: request.query,
@@ -282,9 +278,7 @@ async function searchAlbums(request: SearchRequest): Promise<SearchAlbumResult> 
 }
 
 async function searchArtists(request: SearchRequest): Promise<SearchArtistResult> {
-  if (!musicKit || !musicKit.isAuthorized) {
-    throw new Error('Not authorized');
-  }
+  await ensureAuthorized();
 
   const queryParameters = {
     term: request.query,
@@ -309,9 +303,7 @@ async function searchArtists(request: SearchRequest): Promise<SearchArtistResult
 }
 
 async function getAlbumTracks(request: AlbumTrackRequest): Promise<AlbumTracksResult> {
-  if (!musicKit || !musicKit.isAuthorized) {
-    throw new Error('Not authorized');
-  }
+  await ensureAuthorized();
 
   const queryParameters = {
     include: ['tracks']
@@ -328,9 +320,7 @@ async function getAlbumTracks(request: AlbumTrackRequest): Promise<AlbumTracksRe
 }
 
 async function getArtistAlbums(request: ArtistAlbumRequest): Promise<ArtistAlbumsResult> {
-  if (!musicKit || !musicKit.isAuthorized) {
-    throw new Error('Not authorized');
-  }
+  await ensureAuthorized();
 
   const queryParameters = {
     include: ['albums']
@@ -352,9 +342,7 @@ async function getArtistAlbums(request: ArtistAlbumRequest): Promise<ArtistAlbum
 }
 
 async function getUserPlaylists(request: UserPlaylistRequest): Promise<SearchPlaylistResult> {
-  if (!musicKit || !musicKit.isAuthorized) {
-    throw new Error('Not authorized');
-  }
+  await ensureAuthorized();
   const queryParameters = {
     limit: 25,
     offset: request.pageInfo?.offset || 0
@@ -375,9 +363,7 @@ async function getUserPlaylists(request: UserPlaylistRequest): Promise<SearchPla
 }
 
 async function getPlaylistTracks(request: PlaylistTrackRequest): Promise<PlaylistTracksResult> {
-  if (!musicKit || !musicKit.isAuthorized) {
-    throw new Error('Not authorized');
-  }
+  await ensureAuthorized();
 
   const queryParameters = {
     include: ['tracks']
@@ -394,9 +380,7 @@ async function getPlaylistTracks(request: PlaylistTrackRequest): Promise<Playlis
 }
 
 async function getArtistTopTracks(request: ArtistTopTracksRequest): Promise<ArtistTopTracksResult> {
-  if (!musicKit || !musicKit.isAuthorized) {
-    throw new Error('Not authorized');
-  }
+  await ensureAuthorized();
 
   const queryParameters = {
     views: "top-songs"
@@ -409,6 +393,13 @@ async function getArtistTopTracks(request: ArtistTopTracksRequest): Promise<Arti
 }
 
 const appleMusicPlayer = new AppleMusicPlayer();
+
+async function ensureAuthorized() {
+  await appleMusicPlayer.ready;
+  if (!musicKit || !musicKit.isAuthorized) {
+    throw new Error('Not authorized');
+  }
+}
 
 const setMethods = () => {
   application.onSearchAll = searchAll;
@@ -461,6 +452,7 @@ const onUiMessage = async (message: UiMessageType) => {
       await appleMusicPlayer.setupMusicKit();
       break;
     case "check-login":
+      await appleMusicPlayer.ready;
       const userToken = localStorage.getItem("userToken");
       if (userToken && musicKit && musicKit.isAuthorized) {
         sendMessage({ type: "login" });
@@ -488,14 +480,11 @@ const onUiMessage = async (message: UiMessageType) => {
       break;
     case "login":
       localStorage.setItem("userToken", message.userToken);
-      if (musicKit) {
-        try {
-          await musicKit.authorize();
-          setMethods();
-        } catch (error) {
-          console.error('Authorization failed:', error);
-        }
-      }
+      // The options page signed in on this origin, so MusicKit's stored user
+      // token is now there. Configuring again picks it up; calling
+      // authorize() here would try to open a popup without a user click.
+      await appleMusicPlayer.setupMusicKit();
+      setMethods();
       break;
     default:
       // Exhaustive check - all message types handled above
